@@ -45,3 +45,35 @@ export interface StaffViewData {
 export type RcLookupResponse =
   | { ok: true; data: StaffViewData }
   | { ok: false; error: string }
+
+/**
+ * The ONLY V2 RC fields sent to the browser for the Staff View: vehicle
+ * metadata plus RC status. Owner identity, mobile, addresses, chassis/engine
+ * numbers, insurance details and the raw provider response stay server-side
+ * in Supabase.
+ */
+export interface StaffViewV2Data {
+  rc_number: string
+  status: string
+  status_as_on: string
+  vehicle_class: string
+  vehicle_category: string
+  maker: string
+  model: string
+  fuel: string
+  norms: string
+  body_type: string
+  colour: string
+  registration_date: string
+  rc_expiry_date: string
+  vehicle_tax_upto: string
+  manufacturing: string
+  owner_count: string
+  financer: string
+  cubic_capacity: string
+  cylinders: string
+}
+
+export type RcLookupV2Response =
+  | { ok: true; data: StaffViewV2Data }
+  | { ok: false; error: string }

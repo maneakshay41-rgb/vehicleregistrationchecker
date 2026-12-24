@@ -1,4 +1,4 @@
-import { RcLookup } from "@/components/rc-lookup"
+import { RcLookupSwitcher } from "@/components/rc-lookup-switcher"
 import { LogoutButton } from "@/components/logout-button"
 
 export default function Page() {
@@ -19,7 +19,7 @@ export default function Page() {
         </p>
       </header>
 
-      <RcLookup />
+      <RcLookupSwitcher />
     </main>
   )
 }
