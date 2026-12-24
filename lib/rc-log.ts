@@ -79,6 +79,7 @@ export async function logRcLookup({ rcNumber, payload }: LogRcLookupArgs): Promi
   try {
     const { error } = await supabase.from("rc_lookup_data").insert({
       rc_number: rcNumber,
+      api_version: "V1",
       // Flat, easy-to-view columns mapped from the actual QuickeKYC response.
       ...extractColumns(payload),
       // Complete original response kept intact as the backup of record.
