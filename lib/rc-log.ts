@@ -1,6 +1,6 @@
 import "server-only"
 
-import { getSupabaseAdmin } from "@/lib/supabase-admin"
+import { persistRcLookupOnce } from "@/lib/rc-log-common"
 
 interface LogRcLookupArgs {
   rcNumber: string
@@ -42,7 +42,7 @@ function getVehicleNode(payload: unknown): Record<string, unknown> | null {
 /**
  * Extracts the flat, human-readable columns from the raw response. Values are
  * intentionally UNMASKED (e.g. full mobile number): this row lives only in the
- * server-side, RLS-locked rc_lookup_data table that staff cannot read, and it
+ * server-side rc_lookup_data table; never return this unmasked value to staff.
  * is the operator's system-of-record copy of the original API data.
  */
 function extractColumns(payload: unknown) {
@@ -66,30 +66,12 @@ function extractColumns(payload: unknown) {
   }
 }
 
-// Persists a single RC lookup to Supabase. Runs entirely server-side and never
-// throws: a database failure is logged for operators but never affects the
-// user-facing response and never leaks credentials or raw data to the browser.
+// Persists the complete original response server-side, once per RC and API version.
 export async function logRcLookup({ rcNumber, payload }: LogRcLookupArgs): Promise<void> {
-  const supabase = getSupabaseAdmin()
-  if (!supabase) {
-    console.log("[v0] RC logging skipped: Supabase server credentials are not configured")
-    return
-  }
-
-  try {
-    const { error } = await supabase.from("rc_lookup_data").insert({
-      rc_number: rcNumber,
-      // Flat, easy-to-view columns mapped from the actual QuickeKYC response.
-      ...extractColumns(payload),
-      // Complete original response kept intact as the backup of record.
-      api_response: payload,
-    })
-
-    if (error) {
-      console.log(`[v0] RC logging failed to insert row: ${error.message}`)
-    }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "unknown error"
-    console.log(`[v0] RC logging threw an unexpected error: ${message}`)
-  }
+  await persistRcLookupOnce({
+    rcNumber,
+    version: "V1",
+    payload,
+    columns: extractColumns(payload),
+  })
 }

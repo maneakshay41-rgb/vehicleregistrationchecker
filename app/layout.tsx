@@ -4,7 +4,7 @@ import './globals.css'
 
 export const metadata: Metadata = {
   title: 'Vehicle RC Lookup',
-  description: 'Look up vehicle registration, insurance, PUCC, RTO and challan details.',
+  description: 'Look up vehicle registration status and non-personal vehicle details.',
 }
 
 export const viewport: Viewport = {
