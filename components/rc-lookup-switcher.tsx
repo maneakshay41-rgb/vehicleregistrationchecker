@@ -16,7 +16,7 @@ const OPTIONS: { value: ApiVersion; label: string; description: string }[] = [
   {
     value: "v2",
     label: "V2 RC Lookup",
-    description: "Detailed RC verification (UAT).",
+    description: "Detailed RC verification (IDS Pay Production).",
   },
 ]
 
