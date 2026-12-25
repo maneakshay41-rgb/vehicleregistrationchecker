@@ -9,9 +9,17 @@ import type { RcLookupV2Response } from "@/lib/vehicle-types"
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-// V2 runs against the provider's UAT environment only. V2_API_URL can override
-// this later, but production deployments refuse V2 calls until it is approved.
-const V2_UAT_URL = "https://javabackend.idspay.in/api/v1/uat/srv3/rc-pro"
+// V2 runs against the provider's UAT environment. V2_API_BASE_URL can point at
+// the production base later, but production deployments refuse V2 calls until
+// that switch is approved.
+const V2_UAT_BASE_URL = "https://javabackend.idspay.in/api/v1/uat"
+const V2_RC_PRO_PATH = "/srv3/rc-pro"
+
+function resolveApiUrl(): string {
+  const base = (process.env.V2_API_BASE_URL ?? "").trim().replace(/\/+$/, "")
+  if (base === "") return `${V2_UAT_BASE_URL}${V2_RC_PRO_PATH}`
+  return base.endsWith(V2_RC_PRO_PATH) ? base : `${base}${V2_RC_PRO_PATH}`
+}
 
 function jsonError(message: string, status: number) {
   return NextResponse.json<RcLookupV2Response>({ ok: false, error: message }, { status })
@@ -38,7 +46,7 @@ export async function POST(request: Request) {
     return jsonError("You must be signed in to use V2 RC Lookup.", 401)
   }
 
-  const apiUrl = process.env.V2_API_URL || V2_UAT_URL
+  const apiUrl = resolveApiUrl()
   const apiId = process.env.V2_API_ID
   const apiKey = process.env.V2_API_KEY
   const tokenId = process.env.V2_TOKEN_ID
