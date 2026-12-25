@@ -99,10 +99,14 @@ export function parseRcV2Response(payload: unknown): ParsedRcV2 | null {
       rc_expiry_date: pick(data, "rcExpiryDate", "rc_expiry_date"),
       vehicle_tax_upto: pick(data, "vehicleTaxUpto", "vehicle_tax_upto"),
       manufacturing: pick(data, "vehicleManufacturingMonthYear", "vehicle_manufacturing_month_year"),
-      owner_count: pick(data, "ownerCount", "owner_count"),
-      financer: pick(data, "rcFinancer", "rc_financer"),
       cubic_capacity: pick(data, "vehicleCubicCapacity", "vehicle_cubic_capacity"),
       cylinders: toText(data["vehicleCylindersNo"] ?? data["vehicle_cylinders_no"]),
+      seat_capacity: pick(data, "vehicleSeatCapacity", "vehicle_seat_capacity"),
+      sleeper_capacity: pick(data, "vehicleSleeperCapacity", "vehicle_sleeper_capacity"),
+      standing_capacity: pick(data, "vehicleStandingCapacity", "vehicle_standing_capacity"),
+      unladen_weight: pick(data, "vehicleUnladenWeight", "vehicle_unladen_weight"),
+      gross_weight: pick(data, "vehicleGrossWeight", "vehicle_gross_weight"),
+      wheelbase: pick(data, "vehicleWheelbase", "vehicle_wheelbase"),
     },
   }
 }

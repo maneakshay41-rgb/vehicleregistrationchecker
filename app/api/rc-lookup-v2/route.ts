@@ -1,17 +1,13 @@
-import { cookies } from "next/headers"
 import { NextResponse } from "next/server"
-import { SESSION_COOKIE, parseSessionToken } from "@/lib/auth"
 import { getSafeRcV2ErrorMessage, isRcV2Success, parseRcV2Response } from "@/lib/parse-rc-v2"
+import { checkRcLookupRateLimit } from "@/lib/rc-lookup-rate-limit"
+import { getValidRcLookupSession } from "@/lib/rc-lookup-session"
 import { logRcLookupV2 } from "@/lib/rc-log-v2"
-import { getSessionEpoch } from "@/lib/redis"
 import type { RcLookupV2Response } from "@/lib/vehicle-types"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-// V2 runs against the provider's UAT environment. V2_API_BASE_URL can point at
-// the production base later, but production deployments refuse V2 calls until
-// that switch is approved.
 const V2_UAT_BASE_URL = "https://javabackend.idspay.in/api/v1/uat"
 const V2_RC_PRO_PATH = "/srv3/rc-pro"
 
@@ -21,20 +17,14 @@ function resolveApiUrl(): string {
   return base.endsWith(V2_RC_PRO_PATH) ? base : `${base}${V2_RC_PRO_PATH}`
 }
 
-function jsonError(message: string, status: number) {
-  return NextResponse.json<RcLookupV2Response>({ ok: false, error: message }, { status })
-}
-
-async function hasValidSession(): Promise<boolean> {
-  const token = (await cookies()).get(SESSION_COOKIE)?.value
-  const session = await parseSessionToken(token)
-  if (!session) return false
-  try {
-    return session.sv === (await getSessionEpoch())
-  } catch {
-    // Match the proxy: an unreachable Redis must not lock staff out.
-    return true
-  }
+function jsonError(message: string, status: number, retryAfterSeconds?: number) {
+  return NextResponse.json<RcLookupV2Response>(
+    { ok: false, error: message },
+    {
+      status,
+      headers: retryAfterSeconds ? { "Retry-After": String(retryAfterSeconds) } : undefined,
+    },
+  )
 }
 
 export async function POST(request: Request) {
@@ -42,8 +32,17 @@ export async function POST(request: Request) {
     return jsonError("V2 RC Lookup is not enabled in production yet.", 403)
   }
 
-  if (!(await hasValidSession())) {
+  const session = await getValidRcLookupSession()
+  if (!session) {
     return jsonError("You must be signed in to use V2 RC Lookup.", 401)
+  }
+
+  const rateLimit = await checkRcLookupRateLimit(session.sub)
+  if (!rateLimit.allowed) {
+    if (rateLimit.reason === "rate-limited") {
+      return jsonError("Too many lookups. Please try again shortly.", 429, rateLimit.retryAfterSeconds)
+    }
+    return jsonError("Lookup is temporarily unavailable. Please try again shortly.", 503)
   }
 
   const apiUrl = resolveApiUrl()

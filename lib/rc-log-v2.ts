@@ -1,6 +1,6 @@
 import "server-only"
 
-import { getSupabaseAdmin } from "@/lib/supabase-admin"
+import { persistRcLookupOnce } from "@/lib/rc-log-common"
 
 interface LogRcLookupV2Args {
   rcNumber: string
@@ -30,8 +30,8 @@ function getVehicleNode(payload: unknown): Record<string, unknown> | null {
 
 /**
  * Extracts the flat columns shared with the V1 rows from the V2 response.
- * Values are intentionally UNMASKED: this row lives only in the server-side,
- * RLS-locked rc_lookup_data table that staff cannot read.
+ * Values are intentionally UNMASKED: keep them server-side and never return
+ * this row or the raw response to the browser.
  */
 function extractV2Columns(payload: unknown) {
   const data = getVehicleNode(payload)
@@ -52,30 +52,12 @@ function extractV2Columns(payload: unknown) {
   }
 }
 
-// Persists a single V2 RC lookup in the existing rc_lookup_data table tagged
-// api_version = 'V2'. Runs server-side and never throws, so a database failure
-// can never affect the user-facing response or leak raw data to the browser.
+// Persists the complete original response server-side, once per RC and API version.
 export async function logRcLookupV2({ rcNumber, payload }: LogRcLookupV2Args): Promise<void> {
-  const supabase = getSupabaseAdmin()
-  if (!supabase) {
-    console.log("[v0] V2 RC logging skipped: Supabase server credentials are not configured")
-    return
-  }
-
-  try {
-    const { error } = await supabase.from("rc_lookup_data").insert({
-      rc_number: rcNumber,
-      api_version: "V2",
-      ...extractV2Columns(payload),
-      // Complete original response kept intact as the backup of record.
-      api_response: payload,
-    })
-
-    if (error) {
-      console.log(`[v0] V2 RC logging failed to insert row: ${error.message}`)
-    }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "unknown error"
-    console.log(`[v0] V2 RC logging threw an unexpected error: ${message}`)
-  }
+  await persistRcLookupOnce({
+    rcNumber,
+    version: "V2",
+    payload,
+    columns: extractV2Columns(payload),
+  })
 }

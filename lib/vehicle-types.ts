@@ -28,30 +28,28 @@ export interface VehicleRcData {
   challan_details: ChallanDetail[]
 }
 
-/**
- * The ONLY vehicle-related shape sent to the browser for the Staff View.
- * Contains the searched RC number plus non-sensitive, synthetic display
- * values. No owner, mobile, insurance, PUCC, RTO or raw API data is included.
- */
+/** Only non-personal vehicle and registration details sent to staff clients. */
 export interface StaffViewData {
   rc_number: string
-  creation_date: string
+  registration_date: string
   status: string
-  last_trip_date: string
-  vehicle_category?: string
-  vehicle_class?: string
+  maker_description: string
+  maker_model: string
+  variant: string
+  fuel_type: string
+  body_type: string
+  registered_at: string
+  rto_code: string
+  vehicle_category: string
+  vehicle_class: string
+  pucc_upto: string
 }
 
 export type RcLookupResponse =
   | { ok: true; data: StaffViewData }
   | { ok: false; error: string }
 
-/**
- * The ONLY V2 RC fields sent to the browser for the Staff View: vehicle
- * metadata plus RC status. Owner identity, mobile, addresses, chassis/engine
- * numbers, insurance details and the raw provider response stay server-side
- * in Supabase.
- */
+/** Only non-personal vehicle and registration details sent to staff clients. */
 export interface StaffViewV2Data {
   rc_number: string
   status: string
@@ -68,10 +66,14 @@ export interface StaffViewV2Data {
   rc_expiry_date: string
   vehicle_tax_upto: string
   manufacturing: string
-  owner_count: string
-  financer: string
   cubic_capacity: string
   cylinders: string
+  seat_capacity: string
+  sleeper_capacity: string
+  standing_capacity: string
+  unladen_weight: string
+  gross_weight: string
+  wheelbase: string
 }
 
 export type RcLookupV2Response =

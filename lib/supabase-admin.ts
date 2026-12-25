@@ -4,8 +4,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 
 // Server-only Supabase client using the service-role key. This key bypasses RLS
 // and MUST never be imported into client components or exposed to the browser.
-// The rc_lookup_data table has RLS enabled with no policies, so only this
-// service-role client can read or write it.
+// Keep all privileged rc_lookup_data access in server-only modules.
 let cached: SupabaseClient | null = null
 
 export function getSupabaseAdmin(): SupabaseClient | null {

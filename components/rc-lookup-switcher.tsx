@@ -11,12 +11,12 @@ const OPTIONS: { value: ApiVersion; label: string; description: string }[] = [
   {
     value: "v1",
     label: "V1 RC Lookup",
-    description: "Vehicle status and last trip details.",
+    description: "Check registration status and vehicle details.",
   },
   {
     value: "v2",
     label: "V2 RC Lookup",
-    description: "Detailed RC verification (IDS Pay Production).",
+    description: "Check registration status and vehicle details.",
   },
 ]
 

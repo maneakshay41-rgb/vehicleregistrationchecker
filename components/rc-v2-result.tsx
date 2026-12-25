@@ -45,9 +45,6 @@ export function RcV2Result({ data }: { data: StaffViewV2Data }) {
             </span>
           </div>
         </div>
-        {data.status_as_on.trim() !== "" && (
-          <span className="text-xs text-muted-foreground">Status as on {data.status_as_on}</span>
-        )}
       </header>
 
       <dl className="grid grid-cols-1 gap-x-8 rounded-xl border border-border bg-card p-5 sm:grid-cols-2">
@@ -62,12 +59,16 @@ export function RcV2Result({ data }: { data: StaffViewV2Data }) {
         <Field label="Colour" value={data.colour} />
         <Field label="Registration date" value={data.registration_date} />
         <Field label="RC expiry date" value={data.rc_expiry_date} />
-        <Field label="Tax valid upto" value={data.vehicle_tax_upto} />
+        <Field label="Tax valid until" value={data.vehicle_tax_upto} />
         <Field label="Manufacturing month/year" value={data.manufacturing} />
-        <Field label="Owner count" value={data.owner_count} />
-        <Field label="Financer" value={data.financer} />
         <Field label="Cubic capacity" value={data.cubic_capacity} />
         <Field label="Cylinders" value={data.cylinders} />
+        <Field label="Seat capacity" value={data.seat_capacity} />
+        <Field label="Sleeper capacity" value={data.sleeper_capacity} />
+        <Field label="Standing capacity" value={data.standing_capacity} />
+        <Field label="Unladen weight" value={data.unladen_weight} />
+        <Field label="Gross weight" value={data.gross_weight} />
+        <Field label="Wheelbase" value={data.wheelbase} />
       </dl>
     </section>
   )
