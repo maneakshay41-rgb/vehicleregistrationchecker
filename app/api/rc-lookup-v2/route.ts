@@ -9,12 +9,21 @@ export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
 const V2_UAT_BASE_URL = "https://javabackend.idspay.in/api/v1/uat"
+const V2_PRODUCTION_URL = "https://javabackend.idspay.in/api/v1/prod/srv3/rc-pro"
 const V2_RC_PRO_PATH = "/srv3/rc-pro"
 
-function resolveApiUrl(): string {
+function resolveApiUrl(): string | null {
   const base = (process.env.V2_API_BASE_URL ?? "").trim().replace(/\/+$/, "")
-  if (base === "") return `${V2_UAT_BASE_URL}${V2_RC_PRO_PATH}`
-  return base.endsWith(V2_RC_PRO_PATH) ? base : `${base}${V2_RC_PRO_PATH}`
+  const configuredUrl = base
+    ? base.endsWith(V2_RC_PRO_PATH)
+      ? base
+      : `${base}${V2_RC_PRO_PATH}`
+    : null
+
+  if (process.env.VERCEL_ENV === "production") {
+    return configuredUrl === V2_PRODUCTION_URL ? configuredUrl : null
+  }
+  return configuredUrl ?? `${V2_UAT_BASE_URL}${V2_RC_PRO_PATH}`
 }
 
 function jsonError(message: string, status: number, retryAfterSeconds?: number) {
@@ -28,10 +37,6 @@ function jsonError(message: string, status: number, retryAfterSeconds?: number) 
 }
 
 export async function POST(request: Request) {
-  if (process.env.VERCEL_ENV === "production") {
-    return jsonError("V2 RC Lookup is not enabled in production yet.", 403)
-  }
-
   const session = await getValidRcLookupSession()
   if (!session) {
     return jsonError("You must be signed in to use V2 RC Lookup.", 401)
@@ -45,13 +50,17 @@ export async function POST(request: Request) {
     return jsonError("Lookup is temporarily unavailable. Please try again shortly.", 503)
   }
 
-  const apiUrl = resolveApiUrl()
   const apiId = process.env.V2_API_ID
   const apiKey = process.env.V2_API_KEY
   const tokenId = process.env.V2_TOKEN_ID
 
   if (!apiId || !apiKey || !tokenId) {
     return jsonError("V2 vehicle lookup service is not configured.", 500)
+  }
+
+  const apiUrl = resolveApiUrl()
+  if (!apiUrl) {
+    return jsonError("V2 vehicle lookup service is not configured for this environment.", 503)
   }
 
   let vehicleNumber = ""

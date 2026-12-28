@@ -1,6 +1,6 @@
 import { Ratelimit } from "@upstash/ratelimit"
 import { getRedis } from "@/lib/redis"
-import { generateNonce, hashOtp, timingSafeEqual } from "@/lib/password"
+import { generateNonce, hashOtp } from "@/lib/password"
 
 // Server-only. Implements the mandatory admin approval gate that sits between a
 // valid staff credential check and the creation of an authenticated session.
@@ -128,32 +128,36 @@ export async function createApproval(
 
 export type ResolveResult = "approved" | "rejected" | "invalid" | "expired" | "already"
 
-// Admin decision. Validates the single-use token in constant time, refuses to
-// act on an already-resolved request (replay protection), and records the
-// decision while preserving the remaining TTL so the staff poll can still read
-// it before it expires.
+// Admin decision compares the keyed token hash and transitions the request in
+// one Redis operation, preventing concurrent decisions and token replay.
 export async function resolveApproval(
   id: string,
   token: string,
   decision: "approve" | "reject",
 ): Promise<ResolveResult> {
   if (!id || !token) return "invalid"
-  const redis = getRedis()
-  const record = await redis.get<ApprovalRecord>(reqKey(id))
-  if (!record) return "expired"
-  if (record.status !== "pending") return "already"
 
-  const submitted = await hashOtp(token)
-  if (!timingSafeEqual(submitted, record.tokenHash)) return "invalid"
-
-  const ttl = await redis.ttl(reqKey(id))
-  const nextStatus: ApprovalStatus = decision === "approve" ? "approved" : "rejected"
-  await redis.set(
-    reqKey(id),
-    { ...record, status: nextStatus },
-    { ex: ttl > 0 ? ttl : LOGIN_APPROVAL_TTL_SECONDS },
-  )
-  return nextStatus
+  const tokenHash = await hashOtp(token)
+  const auditKey = `login_approval:audit:${await hashOtp(id)}`
+  const result = await getRedis()
+    .createScript<ResolveResult>(
+      `local raw = redis.call('GET', KEYS[1])
+if not raw then return 'expired' end
+local record = cjson.decode(raw)
+if record.status ~= 'pending' then return 'already' end
+if record.tokenHash ~= ARGV[1] then return 'invalid' end
+local ttl = redis.call('TTL', KEYS[1])
+if ttl <= 0 then return 'expired' end
+record.status = ARGV[2]
+redis.call('SET', KEYS[1], cjson.encode(record), 'EX', ttl)
+redis.call('SET', KEYS[2], cjson.encode({event='login_approval_decision', decision=ARGV[2], at=tonumber(ARGV[3])}), 'EX', 7776000)
+return ARGV[2]`,
+    )
+    .eval(
+      [reqKey(id), auditKey],
+      [tokenHash, decision === "approve" ? "approved" : "rejected", String(Date.now())],
+    )
+  return result
 }
 
 export async function readApprovalStatus(
@@ -173,9 +177,22 @@ export async function finalizeApproved(id: string | undefined): Promise<string |
   const redis = getRedis()
   const record = await redis.get<ApprovalRecord>(reqKey(id))
   if (!record || record.status !== "approved") return null
-  await redis.del(reqKey(id))
-  await redis.del(currentKey(await emailPointerKey(record.email)))
-  return record.email
+
+  const pointerKey = currentKey(await emailPointerKey(record.email))
+  const auditKey = `login_approval:audit:${await hashOtp(id)}`
+  const result = await redis
+    .createScript<string>(
+      `local raw = redis.call('GET', KEYS[1])
+if not raw then return '' end
+local record = cjson.decode(raw)
+if record.status ~= 'approved' or record.email ~= ARGV[1] then return '' end
+redis.call('DEL', KEYS[1])
+if redis.call('GET', KEYS[2]) == ARGV[2] then redis.call('DEL', KEYS[2]) end
+redis.call('SET', KEYS[3], cjson.encode({event='login_session_finalized', at=tonumber(ARGV[3])}), 'EX', 7776000)
+return record.email`,
+    )
+    .eval([reqKey(id), pointerKey, auditKey], [record.email, id, String(Date.now())])
+  return result || null
 }
 
 // Discards a request (on reject or expiry) so the record and pointer are cleared.

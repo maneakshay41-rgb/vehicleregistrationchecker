@@ -160,9 +160,6 @@ function clientIp(request: Request): string {
 }
 
 function requestOrigin(request: Request): string {
-  const proto = request.headers.get("x-forwarded-proto") ?? "https"
-  const host = request.headers.get("host")
-  if (host) return `${proto}://${host}`
   return new URL(request.url).origin
 }
 
@@ -173,6 +170,10 @@ function approvalEmailHtml(params: {
   rejectUrl: string
 }): string {
   const { staffEmail, ip, approveUrl, rejectUrl } = params
+  const escapedEmail = escapeHtml(staffEmail)
+  const escapedIp = escapeHtml(ip)
+  const escapedApproveUrl = escapeHtml(approveUrl)
+  const escapedRejectUrl = escapeHtml(rejectUrl)
   const requestedAt = new Date().toUTCString()
   return `
   <div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:520px;margin:0 auto;padding:24px">
@@ -181,16 +182,29 @@ function approvalEmailHtml(params: {
       A staff sign-in attempt is waiting for your approval. Approve it only if you recognise this activity.
     </p>
     <table style="width:100%;border-collapse:collapse;font-size:14px;color:#333;margin:0 0 24px">
-      <tr><td style="padding:6px 0;color:#888">Account</td><td style="padding:6px 0;text-align:right">${staffEmail}</td></tr>
+      <tr><td style="padding:6px 0;color:#888">Account</td><td style="padding:6px 0;text-align:right">${escapedEmail}</td></tr>
       <tr><td style="padding:6px 0;color:#888">Requested</td><td style="padding:6px 0;text-align:right">${requestedAt}</td></tr>
-      <tr><td style="padding:6px 0;color:#888">IP address</td><td style="padding:6px 0;text-align:right">${ip}</td></tr>
+      <tr><td style="padding:6px 0;color:#888">IP address</td><td style="padding:6px 0;text-align:right">${escapedIp}</td></tr>
     </table>
     <div style="display:flex;gap:12px">
-      <a href="${approveUrl}" style="flex:1;text-decoration:none;text-align:center;background:#16a34a;color:#fff;font-weight:600;font-size:14px;padding:12px 16px;border-radius:10px">Approve Login</a>
-      <a href="${rejectUrl}" style="flex:1;text-decoration:none;text-align:center;background:#dc2626;color:#fff;font-weight:600;font-size:14px;padding:12px 16px;border-radius:10px">Reject Login</a>
+      <a href="${escapedApproveUrl}" style="flex:1;text-decoration:none;text-align:center;background:#16a34a;color:#fff;font-weight:600;font-size:14px;padding:12px 16px;border-radius:10px">Review approval</a>
+      <a href="${escapedRejectUrl}" style="flex:1;text-decoration:none;text-align:center;background:#dc2626;color:#fff;font-weight:600;font-size:14px;padding:12px 16px;border-radius:10px">Review rejection</a>
     </div>
     <p style="color:#888;font-size:12px;margin:24px 0 0;line-height:1.6">
       This request expires in 10 minutes and can be used only once. If you did not expect this, reject it or ignore this email.
     </p>
   </div>`
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    }
+    return entities[character]!
+  })
 }

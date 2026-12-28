@@ -50,7 +50,7 @@ export async function persistRcLookupOnce({
     })
 
     if (error) {
-      console.error(`[v0] ${version} RC logging failed to persist: ${error.message}`)
+      console.error(`[v0] ${version} RC logging failed to persist`)
       return
     }
 
@@ -62,8 +62,7 @@ export async function persistRcLookupOnce({
     if (data !== true) {
       console.error(`[v0] ${version} RC logging returned an invalid persistence result`)
     }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "unknown error"
-    console.error(`[v0] ${version} RC logging failed: ${message}`)
+  } catch {
+    console.error(`[v0] ${version} RC logging failed unexpectedly`)
   }
 }
