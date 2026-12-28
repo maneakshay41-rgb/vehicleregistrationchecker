@@ -34,22 +34,34 @@ export function RcResult({ data }: { data: StaffViewData }) {
               {data.rc_number || "—"}
             </span>
           </div>
-          {data.status.trim() !== "" && (
-            <span
-              className={`rounded-full px-3 py-1 text-xs font-semibold ${statusTone(data.status)}`}
-            >
-              {data.status}
+          <div className="flex flex-wrap items-center gap-2">
+            {data.status.trim() !== "" && (
+              <span
+                className={`rounded-full px-3 py-1 text-xs font-semibold ${statusTone(data.status)}`}
+              >
+                {data.status}
+              </span>
+            )}
+            <span className="rounded-full border border-border px-3 py-1 text-xs font-semibold text-muted-foreground">
+              V1
             </span>
-          )}
+          </div>
         </div>
       </header>
 
       <dl className="grid grid-cols-1 gap-x-8 rounded-xl border border-border bg-card p-5 sm:grid-cols-2">
-        <Field label="Creation date" value={data.creation_date} />
+        <Field label="Registration date" value={data.registration_date} />
         <Field label="Status" value={data.status} />
-        <Field label="Last trip date" value={data.last_trip_date} />
-        <Field label="Vehicle Category" value={data.vehicle_category ?? ""} />
-        <Field label="Vehicle Class" value={data.vehicle_class ?? ""} />
+        <Field label="Vehicle Category" value={data.vehicle_category} />
+        <Field label="Vehicle Class" value={data.vehicle_class} />
+        <Field label="Manufacturer" value={data.maker_description} />
+        <Field label="Model" value={data.maker_model} />
+        <Field label="Variant" value={data.variant} />
+        <Field label="Fuel type" value={data.fuel_type} />
+        <Field label="Body type" value={data.body_type} />
+        <Field label="Registered at" value={data.registered_at} />
+        <Field label="RTO code" value={data.rto_code} />
+        <Field label="PUCC valid until" value={data.pucc_upto} />
       </dl>
     </section>
   )

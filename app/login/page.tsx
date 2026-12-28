@@ -1,7 +1,7 @@
 import { LoginForm } from "@/components/login-form"
 
 export const metadata = {
-  title: "Sign in — Vehicle Status & Last Trip",
+  title: "Sign in — Vehicle Registration Lookup",
 }
 
 export default function LoginPage() {
