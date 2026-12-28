@@ -100,8 +100,10 @@ export async function POST(request: Request) {
   }
 
   if (!providerResponse.ok) {
-    // Keep provider response bodies out of logs; an upstream error could echo credentials.
-    console.error(`V2 RC lookup provider HTTP ${providerResponse.status}`)
+    // Provider diagnostics stay in server logs and are never sent to the browser.
+    console.error(
+      `V2 RC lookup provider HTTP ${providerResponse.status}: ${JSON.stringify(payload).slice(0, 500)}`,
+    )
     return jsonError("The vehicle lookup service returned an error. Please try again.", 502)
   }
 
@@ -110,7 +112,9 @@ export async function POST(request: Request) {
     if (providerMessage) {
       return jsonError(providerMessage, 404)
     }
-    console.error("V2 RC lookup returned an unsuccessful provider response")
+    console.error(
+      `V2 RC lookup returned an unsuccessful response: ${JSON.stringify(payload).slice(0, 500)}`,
+    )
     return jsonError("No vehicle details found for that registration number.", 404)
   }
 
