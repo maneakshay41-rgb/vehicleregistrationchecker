@@ -12,17 +12,6 @@ function pick(source: Record<string, unknown>, ...keys: string[]): string {
   return ""
 }
 
-function toText(value: unknown): string {
-  if (Array.isArray(value)) {
-    return value
-      .map((item) => String(item).trim())
-      .filter((item) => item !== "")
-      .join(", ")
-  }
-  if (value === null || value === undefined) return ""
-  return String(value).trim()
-}
-
 function getVehicleNode(payload: unknown): Record<string, unknown> | null {
   if (!payload || typeof payload !== "object") return null
   const data = (payload as Record<string, unknown>)["data"]
@@ -84,29 +73,8 @@ export function parseRcV2Response(payload: unknown): ParsedRcV2 | null {
   return {
     rcNumber,
     staffView: {
-      rc_number: rcNumber,
       status: pick(data, "status", "rc_status"),
-      status_as_on: pick(data, "statusAsOn", "status_as_on"),
       vehicle_class: pick(data, "vehicleClass", "vehicle_class", "vehicle_category_description"),
-      vehicle_category: pick(data, "vehicleCategory", "vehicle_category"),
-      maker: pick(data, "vehicleManufacturerName", "maker_description", "maker"),
-      model: pick(data, "model", "maker_model"),
-      fuel: pick(data, "type", "fuel_type", "fuel"),
-      norms: pick(data, "normsType", "norms_type"),
-      body_type: pick(data, "bodyType", "body_type"),
-      colour: pick(data, "vehicleColour", "vehicle_colour"),
-      registration_date: pick(data, "regDate", "reg_date", "registration_date"),
-      rc_expiry_date: pick(data, "rcExpiryDate", "rc_expiry_date"),
-      vehicle_tax_upto: pick(data, "vehicleTaxUpto", "vehicle_tax_upto"),
-      manufacturing: pick(data, "vehicleManufacturingMonthYear", "vehicle_manufacturing_month_year"),
-      cubic_capacity: pick(data, "vehicleCubicCapacity", "vehicle_cubic_capacity"),
-      cylinders: toText(data["vehicleCylindersNo"] ?? data["vehicle_cylinders_no"]),
-      seat_capacity: pick(data, "vehicleSeatCapacity", "vehicle_seat_capacity"),
-      sleeper_capacity: pick(data, "vehicleSleeperCapacity", "vehicle_sleeper_capacity"),
-      standing_capacity: pick(data, "vehicleStandingCapacity", "vehicle_standing_capacity"),
-      unladen_weight: pick(data, "vehicleUnladenWeight", "vehicle_unladen_weight"),
-      gross_weight: pick(data, "vehicleGrossWeight", "vehicle_gross_weight"),
-      wheelbase: pick(data, "vehicleWheelbase", "vehicle_wheelbase"),
     },
   }
 }

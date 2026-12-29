@@ -28,52 +28,20 @@ export interface VehicleRcData {
   challan_details: ChallanDetail[]
 }
 
-/** Only non-personal vehicle and registration details sent to staff clients. */
+/** Minimal V1 fields that are safe to return to staff clients. */
 export interface StaffViewData {
-  rc_number: string
-  registration_date: string
   status: string
-  maker_description: string
-  maker_model: string
-  variant: string
-  fuel_type: string
-  body_type: string
-  registered_at: string
-  rto_code: string
-  vehicle_category: string
   vehicle_class: string
-  pucc_upto: string
 }
 
 export type RcLookupResponse =
   | { ok: true; data: StaffViewData }
   | { ok: false; error: string }
 
-/** Only non-personal vehicle and registration details sent to staff clients. */
+/** Minimal V2 fields that are safe to return to staff clients. */
 export interface StaffViewV2Data {
-  rc_number: string
   status: string
-  status_as_on: string
   vehicle_class: string
-  vehicle_category: string
-  maker: string
-  model: string
-  fuel: string
-  norms: string
-  body_type: string
-  colour: string
-  registration_date: string
-  rc_expiry_date: string
-  vehicle_tax_upto: string
-  manufacturing: string
-  cubic_capacity: string
-  cylinders: string
-  seat_capacity: string
-  sleeper_capacity: string
-  standing_capacity: string
-  unladen_weight: string
-  gross_weight: string
-  wheelbase: string
 }
 
 export type RcLookupV2Response =

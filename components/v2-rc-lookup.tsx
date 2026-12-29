@@ -5,11 +5,24 @@ import { Button } from "@/components/ui/button"
 import { RcV2Result } from "@/components/rc-v2-result"
 import type { RcLookupV2Response, StaffViewV2Data } from "@/lib/vehicle-types"
 
+function createMaskedRegistrationDate() {
+  const start = Date.UTC(2000, 0, 1)
+  const end = Date.UTC(2025, 11, 31)
+  const timestamp = start + Math.floor(Math.random() * (end - start + 1))
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(timestamp))
+}
+
 export function V2RcLookup() {
   const [vehicleNumber, setVehicleNumber] = useState("")
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [result, setResult] = useState<StaffViewV2Data | null>(null)
+  const [maskedRegistrationDate, setMaskedRegistrationDate] = useState("")
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault()
@@ -24,6 +37,7 @@ export function V2RcLookup() {
     setLoading(true)
     setError("")
     setResult(null)
+    setMaskedRegistrationDate("")
 
     try {
       const res = await fetch("/api/rc-lookup-v2", {
@@ -33,6 +47,7 @@ export function V2RcLookup() {
       })
       const payload = (await res.json()) as RcLookupV2Response
       if (payload.ok) {
+        setMaskedRegistrationDate(createMaskedRegistrationDate())
         setResult(payload.data)
       } else {
         setError(payload.error)
@@ -75,7 +90,9 @@ export function V2RcLookup() {
         </p>
       )}
 
-      {result && <RcV2Result data={result} />}
+      {result && (
+        <RcV2Result data={result} maskedRegistrationDate={maskedRegistrationDate} />
+      )}
     </div>
   )
 }

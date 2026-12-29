@@ -92,22 +92,11 @@ export async function POST(request: Request) {
   // but wrapped so any failure never affects the user-facing response.
   await logRcLookup({ rcNumber: data.rc_number, payload })
 
-  // Return only non-personal vehicle fields; owner, contact, policy, challan,
-  // chassis/engine, and the original provider response remain server-side.
+  // Only the actual provider status and vehicle class cross the browser boundary.
+  // The original response and registration date remain available only server-side.
   const staffView = {
-    rc_number: data.rc_number,
-    registration_date: data.registration_date,
     status: data.rc_status,
-    maker_description: data.maker_description,
-    maker_model: data.maker_model,
-    variant: data.variant,
-    fuel_type: data.fuel_type,
-    body_type: data.body_type,
-    registered_at: data.registered_at,
-    rto_code: data.rto_code,
-    vehicle_category: data.vehicle_category,
     vehicle_class: data.vehicle_class,
-    pucc_upto: data.pucc_upto,
   }
 
   return NextResponse.json<RcLookupResponse>({ ok: true, data: staffView })
