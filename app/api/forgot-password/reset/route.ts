@@ -1,13 +1,17 @@
 import { NextResponse } from "next/server"
-import { SESSION_COOKIE } from "@/lib/auth"
-import { bumpSessionEpoch, getRedis, REDIS_KEYS } from "@/lib/redis"
-import { hashPassword } from "@/lib/password"
-import { consumeResetTicket, RESET_TICKET_COOKIE, resetTicketCookieOptions } from "@/lib/reset"
 import { cookies } from "next/headers"
+import { SESSION_COOKIE } from "@/lib/auth"
+import { hashPassword } from "@/lib/password"
+import { replacePasswordWithResetTicket } from "@/lib/redis"
+import { isTrustedResetOrigin, RESET_TICKET_COOKIE, resetTicketCookieOptions } from "@/lib/reset"
 
 const MIN_PASSWORD_LENGTH = 8
 
 export async function POST(request: Request) {
+  if (!isTrustedResetOrigin(request)) {
+    return NextResponse.json({ ok: false, error: "Invalid request origin." }, { status: 403 })
+  }
+
   if (!process.env.SESSION_SECRET) {
     return NextResponse.json({ ok: false, error: "Not configured." }, { status: 500 })
   }
@@ -35,18 +39,23 @@ export async function POST(request: Request) {
   const cookieStore = await cookies()
   const ticket = cookieStore.get(RESET_TICKET_COOKIE)?.value
 
+  if (!ticket) {
+    return NextResponse.json(
+      { ok: false, error: "Your reset session has expired. Please start again." },
+      { status: 401 },
+    )
+  }
+
   try {
-    const ticketValid = await consumeResetTicket(ticket)
-    if (!ticketValid) {
+    // Validate and consume the ticket while replacing the credential and
+    // revoking prior sessions and approvals in one Redis operation.
+    const newEpoch = await replacePasswordWithResetTicket(ticket, await hashPassword(password))
+    if (newEpoch === 0) {
       return NextResponse.json(
         { ok: false, error: "Your reset session has expired. Please start again." },
         { status: 401 },
       )
     }
-
-    // Persist the new password hash and invalidate every existing session.
-    await getRedis().set(REDIS_KEYS.passwordHash, await hashPassword(password))
-    await bumpSessionEpoch()
 
     const response = NextResponse.json({ ok: true })
     // Clear the current session and the one-time reset ticket.

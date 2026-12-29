@@ -1,73 +1,88 @@
 import { NextResponse } from "next/server"
-import { createSessionToken, SESSION_COOKIE, sessionCookieOptions } from "@/lib/auth"
-import { getSessionEpoch } from "@/lib/redis"
+import { ipAddress } from "@vercel/functions"
 import {
   LOGIN_PENDING_COOKIE,
   clearedPendingCookieOptions,
-  discardApproval,
-  finalizeApproved,
   readApprovalStatus,
+  checkApprovalStatusAllowed,
+  checkApprovalStatusGlobalAllowed,
 } from "@/lib/login-approval"
 
-// Polled by the staff login screen while it waits for the admin decision. The
-// authenticated session is minted HERE, server-side, and ONLY once the request
-// has been approved — valid credentials alone can never reach this state.
 export async function GET(request: Request) {
+  const clientIp = ipAddress(request)
+  if (!clientIp) {
+    return NextResponse.json({ status: "pending" }, { status: 503, headers: { "cache-control": "no-store" } })
+  }
+
   const id = readPendingCookie(request)
+  if (!id) {
+    return NextResponse.json({ status: "expired" }, { headers: { "cache-control": "no-store" } })
+  }
+
+  let globalAccess
+  try {
+    globalAccess = await checkApprovalStatusGlobalAllowed(clientIp)
+  } catch {
+    return NextResponse.json({ status: "pending" }, { status: 503, headers: { "cache-control": "no-store" } })
+  }
+  if (!globalAccess.allowed) {
+    return NextResponse.json(
+      { status: "pending" },
+      {
+        status: 429,
+        headers: {
+          "cache-control": "no-store",
+          "retry-after": String(globalAccess.retryAfterSeconds ?? 60),
+        },
+      },
+    )
+  }
+
+  if (!/^[a-f0-9]{64}$/i.test(id)) return expiredResponse()
 
   let status
   try {
     status = await readApprovalStatus(id)
   } catch {
-    // Transient storage error: report as still pending so the client keeps
-    // polling instead of failing the login outright.
-    return NextResponse.json({ status: "pending" })
+    return NextResponse.json({ status: "pending" }, { status: 503, headers: { "cache-control": "no-store" } })
   }
+  if (status === "expired") return expiredResponse()
 
-  if (status === "pending") {
-    return NextResponse.json({ status: "pending" })
-  }
-
-  if (status === "expired") {
-    const res = NextResponse.json({ status: "expired" })
-    res.cookies.set(LOGIN_PENDING_COOKIE, "", clearedPendingCookieOptions)
-    return res
-  }
-
-  if (status === "rejected") {
-    try {
-      await discardApproval(id)
-    } catch {
-      // best-effort cleanup
-    }
-    const res = NextResponse.json({ status: "rejected" })
-    res.cookies.set(LOGIN_PENDING_COOKIE, "", clearedPendingCookieOptions)
-    return res
-  }
-
-  // status === "approved": consume the request and mint the session.
-  let email: string | null = null
   try {
-    email = await finalizeApproved(id)
-  } catch {
-    email = null
-  }
-
-  const res = NextResponse.json({ status: "approved" })
-  res.cookies.set(LOGIN_PENDING_COOKIE, "", clearedPendingCookieOptions)
-
-  if (email) {
-    let epoch = 0
-    try {
-      epoch = await getSessionEpoch()
-    } catch {
-      epoch = 0
+    const access = await checkApprovalStatusAllowed(id)
+    if (!access.allowed) {
+      return NextResponse.json(
+        { status: "pending" },
+        {
+          status: 429,
+          headers: {
+            "cache-control": "no-store",
+            "retry-after": String(access.retryAfterSeconds ?? 60),
+          },
+        },
+      )
     }
-    const token = await createSessionToken(email, epoch)
-    res.cookies.set(SESSION_COOKIE, token, sessionCookieOptions)
+  } catch {
+    return NextResponse.json({ status: "pending" }, { status: 503, headers: { "cache-control": "no-store" } })
   }
 
-  return res
+  const response = NextResponse.json(
+    { status },
+    { headers: { "cache-control": "no-store" } },
+  )
+  if (status === "rejected") {
+    response.cookies.set(LOGIN_PENDING_COOKIE, "", clearedPendingCookieOptions)
+  }
+  return response
+}
+
+function expiredResponse(): NextResponse {
+  const response = NextResponse.json(
+    { status: "expired" },
+    { headers: { "cache-control": "no-store" } },
+  )
+  response.cookies.set(LOGIN_PENDING_COOKIE, "", clearedPendingCookieOptions)
+  return response
 }
 
 function readPendingCookie(request: Request): string | undefined {
@@ -75,7 +90,13 @@ function readPendingCookie(request: Request): string | undefined {
   if (!cookie) return undefined
   for (const part of cookie.split(";")) {
     const [name, ...rest] = part.trim().split("=")
-    if (name === LOGIN_PENDING_COOKIE) return decodeURIComponent(rest.join("="))
+    if (name === LOGIN_PENDING_COOKIE) {
+      try {
+        return decodeURIComponent(rest.join("="))
+      } catch {
+        return undefined
+      }
+    }
   }
   return undefined
 }

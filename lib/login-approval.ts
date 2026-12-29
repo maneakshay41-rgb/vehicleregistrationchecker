@@ -1,6 +1,6 @@
 import { Ratelimit } from "@upstash/ratelimit"
-import { getRedis } from "@/lib/redis"
-import { generateNonce, hashOtp, timingSafeEqual } from "@/lib/password"
+import { getRedis, getSessionEpoch, REDIS_KEYS } from "@/lib/redis"
+import { generateNonce, hashOtp } from "@/lib/password"
 
 // Server-only. Implements the mandatory admin approval gate that sits between a
 // valid staff credential check and the creation of an authenticated session.
@@ -32,6 +32,7 @@ interface ApprovalRecord {
   email: string
   ip: string
   createdAt: number
+  credentialEpoch: number
   status: ApprovalStatus
   tokenHash: string
 }
@@ -52,6 +53,13 @@ async function emailPointerKey(email: string): Promise<string> {
 // --- rate limiting: at most one approval email per minute, capped per window ---
 let cooldownLimiter: Ratelimit | null = null
 let capLimiter: Ratelimit | null = null
+let actionLimiter: Ratelimit | null = null
+let actionIpLimiter: Ratelimit | null = null
+let statusLimiter: Ratelimit | null = null
+let credentialIpLimiter: Ratelimit | null = null
+let credentialAccountIpLimiter: Ratelimit | null = null
+let credentialAccountLimiter: Ratelimit | null = null
+let statusGlobalLimiter: Ratelimit | null = null
 
 function getCooldownLimiter(): Ratelimit {
   if (!cooldownLimiter) {
@@ -75,6 +83,125 @@ function getCapLimiter(): Ratelimit {
   return capLimiter
 }
 
+function getActionLimiter(): Ratelimit {
+  if (!actionLimiter) {
+    actionLimiter = new Ratelimit({
+      redis: getRedis(),
+      limiter: Ratelimit.slidingWindow(8, "10 m"),
+      prefix: "rl:login-approval:action",
+    })
+  }
+  return actionLimiter
+}
+
+function getActionIpLimiter(): Ratelimit {
+  if (!actionIpLimiter) {
+    actionIpLimiter = new Ratelimit({
+      redis: getRedis(),
+      limiter: Ratelimit.slidingWindow(30, "10 m"),
+      prefix: "rl:login-approval:action-ip",
+    })
+  }
+  return actionIpLimiter
+}
+
+function getStatusLimiter(): Ratelimit {
+  if (!statusLimiter) {
+    statusLimiter = new Ratelimit({
+      redis: getRedis(),
+      limiter: Ratelimit.slidingWindow(240, "10 m"),
+      prefix: "rl:login-approval:status",
+    })
+  }
+  return statusLimiter
+}
+
+function getStatusGlobalLimiter(): Ratelimit {
+  if (!statusGlobalLimiter) {
+    statusGlobalLimiter = new Ratelimit({
+      redis: getRedis(),
+      limiter: Ratelimit.slidingWindow(240, "10 m"),
+      prefix: "rl:login-approval:status-global",
+    })
+  }
+  return statusGlobalLimiter
+}
+
+function getCredentialIpLimiter(): Ratelimit {
+  if (!credentialIpLimiter) {
+    credentialIpLimiter = new Ratelimit({
+      redis: getRedis(),
+      limiter: Ratelimit.slidingWindow(30, "15 m"),
+      prefix: "rl:staff-login:ip",
+    })
+  }
+  return credentialIpLimiter
+}
+
+function getCredentialAccountIpLimiter(): Ratelimit {
+  if (!credentialAccountIpLimiter) {
+    credentialAccountIpLimiter = new Ratelimit({
+      redis: getRedis(),
+      limiter: Ratelimit.slidingWindow(10, "15 m"),
+      prefix: "rl:staff-login:account-ip",
+    })
+  }
+  return credentialAccountIpLimiter
+}
+
+function getCredentialAccountLimiter(): Ratelimit {
+  if (!credentialAccountLimiter) {
+    credentialAccountLimiter = new Ratelimit({
+      redis: getRedis(),
+      limiter: Ratelimit.slidingWindow(40, "15 m"),
+      prefix: "rl:staff-login:account",
+    })
+  }
+  return credentialAccountLimiter
+}
+
+export interface AccessCheck {
+  allowed: boolean
+  retryAfterSeconds?: number
+}
+
+async function checkLimited(limiter: Ratelimit, identifier: string): Promise<AccessCheck> {
+  const result = await limiter.limit(await hashOtp(identifier))
+  return result.success
+    ? { allowed: true }
+    : { allowed: false, retryAfterSeconds: retryAfter(result.reset) }
+}
+
+export async function checkApprovalActionAllowed(id: string, clientIdentifier: string): Promise<AccessCheck> {
+  const clientGate = await checkLimited(getActionIpLimiter(), clientIdentifier)
+  if (!clientGate.allowed) return clientGate
+  return checkLimited(getActionLimiter(), id)
+}
+
+export function checkApprovalStatusGlobalAllowed(clientIdentifier: string): Promise<AccessCheck> {
+  return checkLimited(getStatusGlobalLimiter(), `status-client:${clientIdentifier}`)
+}
+
+export function checkApprovalStatusAllowed(id: string): Promise<AccessCheck> {
+  return checkLimited(getStatusLimiter(), id)
+}
+
+export async function checkCredentialAttemptAllowed(
+  email: string,
+  clientIdentifier: string,
+): Promise<AccessCheck> {
+  const clientGate = await checkLimited(getCredentialIpLimiter(), clientIdentifier)
+  if (!clientGate.allowed) return clientGate
+
+  const normalizedEmail = email.trim().toLowerCase()
+  const accountIpGate = await checkLimited(
+    getCredentialAccountIpLimiter(),
+    `${clientIdentifier}:${normalizedEmail}`,
+  )
+  if (!accountIpGate.allowed) return accountIpGate
+  return checkLimited(getCredentialAccountLimiter(), normalizedEmail)
+}
+
 export interface SendCheck {
   allowed: boolean
   retryAfterSeconds?: number
@@ -95,12 +222,16 @@ function retryAfter(reset: number): number {
 // Returns the id of an existing still-pending approval for this email, if any,
 // so a repeated login attempt reuses the open request instead of creating a
 // duplicate and emailing the admin again.
-export async function findActivePending(email: string): Promise<string | null> {
+export async function findActivePending(email: string, credentialEpoch: number): Promise<string | null> {
   const redis = getRedis()
   const pointer = await redis.get<string>(currentKey(await emailPointerKey(email)))
   if (!pointer) return null
   const record = await redis.get<ApprovalRecord>(reqKey(pointer))
-  if (!record || record.status !== "pending") return null
+  if (
+    !record ||
+    record.status !== "pending" ||
+    record.credentialEpoch !== credentialEpoch
+  ) return null
   return pointer
 }
 
@@ -110,6 +241,7 @@ export async function findActivePending(email: string): Promise<string | null> {
 export async function createApproval(
   email: string,
   ip: string,
+  credentialEpoch: number,
 ): Promise<{ id: string; token: string }> {
   const id = generateNonce()
   const token = generateNonce()
@@ -117,6 +249,7 @@ export async function createApproval(
     email,
     ip,
     createdAt: Date.now(),
+    credentialEpoch,
     status: "pending",
     tokenHash: await hashOtp(token),
   }
@@ -128,32 +261,37 @@ export async function createApproval(
 
 export type ResolveResult = "approved" | "rejected" | "invalid" | "expired" | "already"
 
-// Admin decision. Validates the single-use token in constant time, refuses to
-// act on an already-resolved request (replay protection), and records the
-// decision while preserving the remaining TTL so the staff poll can still read
-// it before it expires.
+// Admin decision compares the keyed token hash and transitions the request in
+// one Redis operation, preventing concurrent decisions and token replay.
 export async function resolveApproval(
   id: string,
   token: string,
   decision: "approve" | "reject",
 ): Promise<ResolveResult> {
   if (!id || !token) return "invalid"
-  const redis = getRedis()
-  const record = await redis.get<ApprovalRecord>(reqKey(id))
-  if (!record) return "expired"
-  if (record.status !== "pending") return "already"
 
-  const submitted = await hashOtp(token)
-  if (!timingSafeEqual(submitted, record.tokenHash)) return "invalid"
-
-  const ttl = await redis.ttl(reqKey(id))
-  const nextStatus: ApprovalStatus = decision === "approve" ? "approved" : "rejected"
-  await redis.set(
-    reqKey(id),
-    { ...record, status: nextStatus },
-    { ex: ttl > 0 ? ttl : LOGIN_APPROVAL_TTL_SECONDS },
-  )
-  return nextStatus
+  const tokenHash = await hashOtp(token)
+  const auditKey = `login_approval:audit:${await hashOtp(id)}`
+  const result = await getRedis()
+    .createScript<ResolveResult>(
+      `local raw = redis.call('GET', KEYS[1])
+if not raw then return 'expired' end
+local record = cjson.decode(raw)
+if record.status ~= 'pending' then return 'already' end
+if tonumber(record.credentialEpoch or '-1') ~= tonumber(redis.call('GET', KEYS[3]) or '0') then return 'expired' end
+if record.tokenHash ~= ARGV[1] then return 'invalid' end
+local ttl = redis.call('TTL', KEYS[1])
+if ttl <= 0 then return 'expired' end
+record.status = ARGV[2]
+redis.call('SET', KEYS[1], cjson.encode(record), 'EX', ttl)
+redis.call('SET', KEYS[2], cjson.encode({event='login_approval_decision', decision=ARGV[2], at=tonumber(ARGV[3])}), 'EX', 7776000)
+return ARGV[2]`,
+    )
+    .eval(
+      [reqKey(id), auditKey, REDIS_KEYS.sessionEpoch],
+      [tokenHash, decision === "approve" ? "approved" : "rejected", String(Date.now())],
+    )
+  return result
 }
 
 export async function readApprovalStatus(
@@ -161,7 +299,7 @@ export async function readApprovalStatus(
 ): Promise<ApprovalStatus | "expired"> {
   if (!id) return "expired"
   const record = await getRedis().get<ApprovalRecord>(reqKey(id))
-  if (!record) return "expired"
+  if (!record || record.credentialEpoch !== (await getSessionEpoch())) return "expired"
   return record.status
 }
 
@@ -173,9 +311,23 @@ export async function finalizeApproved(id: string | undefined): Promise<string |
   const redis = getRedis()
   const record = await redis.get<ApprovalRecord>(reqKey(id))
   if (!record || record.status !== "approved") return null
-  await redis.del(reqKey(id))
-  await redis.del(currentKey(await emailPointerKey(record.email)))
-  return record.email
+
+  const pointerKey = currentKey(await emailPointerKey(record.email))
+  const auditKey = `login_approval:audit:${await hashOtp(id)}`
+  const result = await redis
+    .createScript<string>(
+      `local raw = redis.call('GET', KEYS[1])
+if not raw then return '' end
+local record = cjson.decode(raw)
+if record.status ~= 'approved' or record.email ~= ARGV[1] then return '' end
+if tonumber(record.credentialEpoch or '-1') ~= tonumber(redis.call('GET', KEYS[4]) or '0') then return '' end
+redis.call('DEL', KEYS[1])
+if redis.call('GET', KEYS[2]) == ARGV[2] then redis.call('DEL', KEYS[2]) end
+redis.call('SET', KEYS[3], cjson.encode({event='login_session_finalized', at=tonumber(ARGV[3])}), 'EX', 7776000)
+return record.email`,
+    )
+    .eval([reqKey(id), pointerKey, auditKey, REDIS_KEYS.sessionEpoch], [record.email, id, String(Date.now())])
+  return result || null
 }
 
 // Discards a request (on reject or expiry) so the record and pointer are cleared.

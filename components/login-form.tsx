@@ -42,8 +42,20 @@ export function LoginForm() {
 
         if (data.status === "approved") {
           clearInterval(interval)
-          router.replace("/")
-          router.refresh()
+          const finalizeResponse = await fetch("/api/login-approval/finalize", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: "{}",
+          })
+          const finalized = (await finalizeResponse.json()) as { ok?: boolean }
+          if (finalized.ok) {
+            router.replace("/")
+            router.refresh()
+          } else {
+            setPhase("form")
+            setPassword("")
+            setNotice("Unable to complete sign in. Please try again.")
+          }
         } else if (data.status === "rejected") {
           clearInterval(interval)
           setPhase("form")
