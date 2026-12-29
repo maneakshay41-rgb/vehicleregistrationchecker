@@ -8,23 +8,7 @@ import type { RcLookupV2Response } from "@/lib/vehicle-types"
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-const V2_UAT_BASE_URL = "https://javabackend.idspay.in/api/v1/uat"
 const V2_PRODUCTION_URL = "https://javabackend.idspay.in/api/v1/prod/srv3/rc-pro"
-const V2_RC_PRO_PATH = "/srv3/rc-pro"
-
-function resolveApiUrl(): string | null {
-  const base = (process.env.V2_API_BASE_URL ?? "").trim().replace(/\/+$/, "")
-  const configuredUrl = base
-    ? base.endsWith(V2_RC_PRO_PATH)
-      ? base
-      : `${base}${V2_RC_PRO_PATH}`
-    : null
-
-  if (process.env.VERCEL_ENV === "production") {
-    return configuredUrl === V2_PRODUCTION_URL ? configuredUrl : null
-  }
-  return configuredUrl ?? `${V2_UAT_BASE_URL}${V2_RC_PRO_PATH}`
-}
 
 function jsonError(message: string, status: number, retryAfterSeconds?: number) {
   return NextResponse.json<RcLookupV2Response>(
@@ -58,10 +42,7 @@ export async function POST(request: Request) {
     return jsonError("V2 vehicle lookup service is not configured.", 500)
   }
 
-  const apiUrl = resolveApiUrl()
-  if (!apiUrl) {
-    return jsonError("V2 vehicle lookup service is not configured for this environment.", 503)
-  }
+  const apiUrl = V2_PRODUCTION_URL
 
   let vehicleNumber = ""
   try {

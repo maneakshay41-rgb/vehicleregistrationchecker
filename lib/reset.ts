@@ -1,4 +1,5 @@
 import { Ratelimit } from "@upstash/ratelimit"
+import { ipAddress } from "@vercel/functions"
 import { getRedis, REDIS_KEYS } from "@/lib/redis"
 import { generateNonce, generateOtp, hashOtp, timingSafeEqual } from "@/lib/password"
 
@@ -20,6 +21,8 @@ export const resetTicketCookieOptions = {
 // per window; verify bounds guessing across the whole flow.
 let cooldownLimiter: Ratelimit | null = null
 let capLimiter: Ratelimit | null = null
+let globalCooldownLimiter: Ratelimit | null = null
+let globalCapLimiter: Ratelimit | null = null
 let verifyLimiter: Ratelimit | null = null
 
 function getCooldownLimiter(): Ratelimit {
@@ -42,6 +45,28 @@ function getCapLimiter(): Ratelimit {
     })
   }
   return capLimiter
+}
+
+function getGlobalCooldownLimiter(): Ratelimit {
+  if (!globalCooldownLimiter) {
+    globalCooldownLimiter = new Ratelimit({
+      redis: getRedis(),
+      limiter: Ratelimit.fixedWindow(1, "60 s"),
+      prefix: "rl:pwreset:global-cooldown",
+    })
+  }
+  return globalCooldownLimiter
+}
+
+function getGlobalCapLimiter(): Ratelimit {
+  if (!globalCapLimiter) {
+    globalCapLimiter = new Ratelimit({
+      redis: getRedis(),
+      limiter: Ratelimit.slidingWindow(5, "15 m"),
+      prefix: "rl:pwreset:global-cap",
+    })
+  }
+  return globalCapLimiter
 }
 
 function getVerifyLimiter(): Ratelimit {
@@ -75,6 +100,17 @@ export async function checkSendAllowed(identifier: string): Promise<SendCheck> {
   if (!cap.success) {
     return { allowed: false, retryAfterSeconds: retryAfter(cap.reset) }
   }
+
+  // The reset OTP and destination are shared by the staff workflow, so the
+  // per-IP limits must be supplemented by destination-wide send caps.
+  const globalCooldown = await getGlobalCooldownLimiter().limit("staff-reset-destination")
+  if (!globalCooldown.success) {
+    return { allowed: false, retryAfterSeconds: retryAfter(globalCooldown.reset) }
+  }
+  const globalCap = await getGlobalCapLimiter().limit("staff-reset-destination")
+  if (!globalCap.success) {
+    return { allowed: false, retryAfterSeconds: retryAfter(globalCap.reset) }
+  }
   return { allowed: true }
 }
 
@@ -104,33 +140,31 @@ export async function generateAndStore(): Promise<string> {
 
 export type OtpResult = "valid" | "invalid" | "expired" | "too_many_attempts"
 
-// Verifies a submitted OTP in constant time, tracking attempts and clearing the
-// record once it is consumed or exhausted.
+// Verifies a submitted OTP and atomically tracks attempts, clearing the record
+// once it is consumed or exhausted.
 export async function verifyOtp(otp: string): Promise<OtpResult> {
-  const redis = getRedis()
-  const record = await redis.get<StoredOtp>(REDIS_KEYS.otp)
-  if (!record) return "expired"
-
-  if (record.attempts >= MAX_OTP_ATTEMPTS) {
-    await redis.del(REDIS_KEYS.otp)
-    return "too_many_attempts"
-  }
-
   const submittedHash = await hashOtp(otp)
-  if (timingSafeEqual(submittedHash, record.hash)) {
-    await redis.del(REDIS_KEYS.otp)
-    return "valid"
-  }
-
-  const attempts = record.attempts + 1
-  if (attempts >= MAX_OTP_ATTEMPTS) {
-    await redis.del(REDIS_KEYS.otp)
-    return "too_many_attempts"
-  }
-  // Preserve remaining TTL while bumping the attempt count.
-  const ttl = await redis.ttl(REDIS_KEYS.otp)
-  await redis.set(REDIS_KEYS.otp, { ...record, attempts }, { ex: ttl > 0 ? ttl : OTP_TTL_SECONDS })
-  return "invalid"
+  return getRedis()
+    .createScript<OtpResult>(
+      `local raw = redis.call('GET', KEYS[1])
+if not raw then return 'expired' end
+local record = cjson.decode(raw)
+local ttl = redis.call('TTL', KEYS[1])
+if ttl <= 0 then return 'expired' end
+if record.hash == ARGV[1] then
+  redis.call('DEL', KEYS[1])
+  return 'valid'
+end
+local attempts = tonumber(record.attempts or '0') + 1
+if attempts >= tonumber(ARGV[2]) then
+  redis.call('DEL', KEYS[1])
+  return 'too_many_attempts'
+end
+record.attempts = attempts
+redis.call('SET', KEYS[1], cjson.encode(record), 'EX', ttl)
+return 'invalid'`,
+    )
+    .eval([REDIS_KEYS.otp], [submittedHash, String(MAX_OTP_ATTEMPTS)])
 }
 
 // Issues a one-time reset ticket after successful OTP verification. The nonce is
@@ -150,8 +184,45 @@ export async function consumeResetTicket(nonce: string | undefined): Promise<boo
   return true
 }
 
-export function getIdentifier(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for")
-  const ip = forwarded ? forwarded.split(",")[0]!.trim() : "unknown"
-  return `staff:${ip}`
+export function getIdentifier(request: Request): string | null {
+  const ip = ipAddress(request)
+  return ip ? `staff:${ip}` : null
+}
+
+export function isTrustedResetOrigin(request: Request): boolean {
+  const originHeader = request.headers.get("origin")
+  if (!originHeader) return false
+
+  let origin: string
+  try {
+    const parsed = new URL(originHeader)
+    if (parsed.origin !== originHeader || (parsed.protocol !== "https:" && parsed.hostname !== "localhost")) {
+      return false
+    }
+    origin = parsed.origin
+  } catch {
+    return false
+  }
+
+  const configuredOrigins = [
+    process.env.APP_BASE_URL,
+    process.env.VERCEL_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+  ]
+    .filter((value): value is string => Boolean(value))
+    .map((value) => {
+      try {
+        const candidate = value.startsWith("http://") || value.startsWith("https://") ? value : `https://${value}`
+        return new URL(candidate).origin
+      } catch {
+        return null
+      }
+    })
+    .filter((value): value is string => value !== null)
+
+  if (process.env.NODE_ENV !== "production") {
+    configuredOrigins.push("http://localhost:3000", "https://localhost:3000")
+  }
+
+  return configuredOrigins.includes(origin)
 }

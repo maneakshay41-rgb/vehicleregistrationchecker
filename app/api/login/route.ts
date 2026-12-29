@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server"
 import { sendEmail } from "@/lib/email"
-import { getRedis, REDIS_KEYS } from "@/lib/redis"
+import { ipAddress } from "@vercel/functions"
+import { getCredentialSnapshot } from "@/lib/redis"
 import { timingSafeEqual, verifyPassword } from "@/lib/password"
 import {
   LOGIN_PENDING_COOKIE,
   checkApprovalSendAllowed,
+  checkCredentialAttemptAllowed,
   createApproval,
   discardApproval,
   findActivePending,
@@ -44,20 +46,39 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: "Invalid request." }, { status: 400 })
   }
 
-  const emailMatches = safeEqual(email.toLowerCase(), expectedEmail.trim().toLowerCase())
-
-  // If the password has been reset, a hash is stored in Redis and takes
-  // precedence over the environment password. Otherwise fall back to the env.
-  let passwordMatches = false
-  try {
-    const storedHash = await getRedis().get<string>(REDIS_KEYS.passwordHash)
-    passwordMatches = storedHash
-      ? await verifyPassword(password, storedHash)
-      : safeEqual(password, expectedPassword)
-  } catch {
-    // If Redis is unreachable, fall back to the environment password.
-    passwordMatches = safeEqual(password, expectedPassword)
+  const clientIp = ipAddress(request)
+  if (!clientIp) {
+    return NextResponse.json(
+      { ok: false, error: "Login is temporarily unavailable. Please try again later." },
+      { status: 503 },
+    )
   }
+
+  let credentialGate
+  let credentialSnapshot: { passwordHash: string | null; epoch: number }
+  try {
+    credentialGate = await checkCredentialAttemptAllowed(expectedEmail, clientIp)
+    credentialSnapshot = await getCredentialSnapshot()
+  } catch {
+    return NextResponse.json(
+      { ok: false, error: "Login is temporarily unavailable. Please try again later." },
+      { status: 503 },
+    )
+  }
+  if (!credentialGate.allowed) {
+    const retryAfter = credentialGate.retryAfterSeconds ?? 60
+    return NextResponse.json(
+      { ok: false, error: `Too many sign-in attempts. Please wait ${retryAfter}s before trying again.` },
+      { status: 429, headers: { "Retry-After": String(retryAfter) } },
+    )
+  }
+
+  const emailMatches = safeEqual(email.toLowerCase(), expectedEmail.trim().toLowerCase())
+  // A reset hash always takes precedence. Redis errors above fail closed instead
+  // of reviving the environment password that the reset was meant to replace.
+  const passwordMatches = credentialSnapshot.passwordHash
+    ? await verifyPassword(password, credentialSnapshot.passwordHash)
+    : safeEqual(password, expectedPassword)
 
   if (!emailMatches || !passwordMatches) {
     return NextResponse.json({ ok: false, error: "Incorrect email or password." }, { status: 401 })
@@ -66,12 +87,20 @@ export async function POST(request: Request) {
   // Credentials are valid, but NO session is created here. Instead an admin
   // approval request is opened and the caller must wait for approval.
   const staffEmail = expectedEmail.trim()
-  const ip = clientIp(request)
+  const origin = canonicalAppOrigin()
+  if (!origin) {
+    return NextResponse.json(
+      { ok: false, error: "Login approval is not configured. Please contact the administrator." },
+      { status: 500 },
+    )
+  }
+  // Do not use request-supplied forwarding headers for identity or audit data.
+  const ip = "Unavailable"
 
   // Duplicate protection: reuse an already-open pending request for this account
   // rather than creating another one and emailing the admin again.
   try {
-    const existing = await findActivePending(staffEmail)
+    const existing = await findActivePending(staffEmail, credentialSnapshot.epoch)
     if (existing) {
       const res = NextResponse.json({ ok: true, status: "pending" })
       res.cookies.set(LOGIN_PENDING_COOKIE, existing, loginPendingCookieOptions)
@@ -83,7 +112,7 @@ export async function POST(request: Request) {
 
   // Throttle how often approval emails can be sent.
   try {
-    const gate = await checkApprovalSendAllowed(`login-approval:${ip}`)
+    const gate = await checkApprovalSendAllowed(`login-approval:${staffEmail.toLowerCase()}`)
     if (!gate.allowed) {
       return NextResponse.json(
         {
@@ -103,7 +132,7 @@ export async function POST(request: Request) {
   let id = ""
   let token = ""
   try {
-    const created = await createApproval(staffEmail, ip)
+    const created = await createApproval(staffEmail, ip, credentialSnapshot.epoch)
     id = created.id
     token = created.token
   } catch {
@@ -113,7 +142,6 @@ export async function POST(request: Request) {
     )
   }
 
-  const origin = requestOrigin(request)
   const approveUrl = `${origin}/api/login-approval/action?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}&decision=approve`
   const rejectUrl = `${origin}/api/login-approval/action?id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}&decision=reject`
 
@@ -153,14 +181,30 @@ function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(a, b)
 }
 
-function clientIp(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for")
-  const ip = forwarded ? forwarded.split(",")[0]!.trim() : ""
-  return ip || "unknown"
-}
+function canonicalAppOrigin(): string | null {
+  const configured =
+    process.env.APP_BASE_URL ??
+    (process.env.VERCEL_ENV === "production"
+      ? process.env.VERCEL_PROJECT_PRODUCTION_URL
+      : process.env.VERCEL_URL)
+  if (!configured) return null
 
-function requestOrigin(request: Request): string {
-  return new URL(request.url).origin
+  try {
+    const candidate = /^https?:\/\//i.test(configured) ? configured : `https://${configured}`
+    const url = new URL(candidate)
+    if (
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      (url.protocol !== "https:" && url.hostname !== "localhost")
+    ) {
+      return null
+    }
+    return url.origin
+  } catch {
+    return null
+  }
 }
 
 function approvalEmailHtml(params: {

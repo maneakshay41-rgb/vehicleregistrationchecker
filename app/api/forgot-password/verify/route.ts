@@ -27,6 +27,12 @@ export async function POST(request: Request) {
   }
 
   const identifier = getIdentifier(request)
+  if (!identifier) {
+    return NextResponse.json(
+      { ok: false, error: "Something went wrong. Please try again." },
+      { status: 503 },
+    )
+  }
 
   try {
     const allowed = await checkVerifyAllowed(identifier)

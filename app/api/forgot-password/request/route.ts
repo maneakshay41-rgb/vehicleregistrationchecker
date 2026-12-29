@@ -13,6 +13,12 @@ export async function POST(request: Request) {
   }
 
   const identifier = getIdentifier(request)
+  if (!identifier) {
+    return NextResponse.json(
+      { ok: false, error: "Unable to start password reset right now. Please try again later." },
+      { status: 503 },
+    )
+  }
 
   let gate
   try {

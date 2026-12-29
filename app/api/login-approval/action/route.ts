@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
-import { resolveApproval } from "@/lib/login-approval"
+import { ipAddress } from "@vercel/functions"
+import { checkApprovalActionAllowed, resolveApproval } from "@/lib/login-approval"
 
 export async function GET(request: Request) {
   const url = new URL(request.url)
@@ -32,12 +33,21 @@ export async function POST(request: Request) {
     return htmlPage("Invalid request", "This approval request is malformed.")
   }
 
-  if (!id || !token || !decision) {
+  if (!/^[a-f0-9]{64}$/i.test(id) || !/^[a-f0-9]{64}$/i.test(token) || !decision) {
     return htmlPage("Invalid request", "This approval request is malformed.")
+  }
+
+  const clientIp = ipAddress(request)
+  if (!clientIp) {
+    return htmlPage("Temporarily unavailable", "Please try again in a moment.")
   }
 
   let result
   try {
+    const access = await checkApprovalActionAllowed(id, clientIp)
+    if (!access.allowed) {
+      return htmlPage("Too many attempts", "This link has received too many attempts. Please wait before trying again.")
+    }
     result = await resolveApproval(id, token, decision)
   } catch {
     return htmlPage("Something went wrong", "Please try again in a moment.")
